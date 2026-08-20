@@ -1,0 +1,43 @@
+{
+  "name": "easydrive",
+  "version": "1.0.0",
+  "description": "",
+  "homepage": "https://github.com/benzhb/EasyDrive#readme",
+  "bugs": {
+    "url": "https://github.com/benzhb/EasyDrive/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/benzhb/EasyDrive.git"
+  },
+  "license": "ISC",
+  "author": "BZ",
+  "type": "module",
+  "main": "App.ts",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "tsx App.ts"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.9.1",
+    "@prisma/client": "^7.9.1",
+    "@types/express-session": "^1.19.0",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "express-session": "^1.19.0",
+    "passport": "^0.7.0",
+    "passport-local": "^1.0.0",
+    "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.2.0",
+    "@types/passport": "^1.0.17",
+    "@types/passport-local": "^1.0.38",
+    "@types/pg": "^8.23.1",
+    "prisma": "^7.9.1",
+    "tsx": "^4.23.12",
+    "typescript": "^7.0.2"
+  }
+}
