@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Log in to your EasyDrive account." />
+    <title>Log in — EasyDrive</title>
+    <link rel="stylesheet" href="/styles/style.css" />
+  </head>
+  <body class="login-page">
+    <%- include("navbar", { currentPage: "login" }) %>
+
+    <main class="login-stage page-shell">
+      <div class="orbit-decoration" aria-hidden="true"></div>
+
+      <section class="login-card" aria-labelledby="login-title">
+        <p class="card-kicker">Welcome back, explorer</p>
+        <h1 id="login-title">Return to your orbit.</h1>
+        <p class="card-description">
+          Log in to pick up exactly where you left off.
+        </p>
+
+        <% if (error) { %>
+          <p class="form-error" role="alert"><%= error %></p>
+        <% } %>
+
+        <form class="login-form" action="/log-in" method="post">
+          <label class="form-field" for="username">
+            <span class="form-label">Username</span>
+            <input
+              class="form-input"
+              id="username"
+              name="username"
+              type="text"
+              autocomplete="username"
+              placeholder="Enter your username"
+              spellcheck="false"
+              required
+              autofocus
+            />
+          </label>
+
+          <label class="form-field" for="password">
+            <span class="form-label">Password</span>
+            <input
+              class="form-input"
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Enter your password"
+              required
+            />
+          </label>
+
+          <button class="submit-button" type="submit">Launch EasyDrive</button>
+        </form>
+
+        <p class="signup-prompt">
+          New to EasyDrive?
+          <a class="signup-link" href="/sign-up">Create an account</a>
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

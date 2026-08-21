@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Manage your folders and files in EasyDrive."
+    />
+    <title><%= currentFolderName %> — EasyDrive</title>
+    <link rel="stylesheet" href="/styles/style.css" />
+  </head>
+  <body class="dashboard-page">
+    <%- include("navbar", { currentPage: "dashboard", currentUser }) %>
+
+    <main class="dashboard-layout page-shell">
+      <aside class="drive-sidebar" aria-label="Drive navigation">
+        <details class="create-menu">
+          <summary class="create-button">
+            <span class="create-plus" aria-hidden="true">+</span>
+            New
+          </summary>
+
+          <div class="create-menu-panel">
+            <form
+              class="quick-create-form"
+              action="<%= dashboardPath %>/folders"
+              method="post"
+            >
+              <label for="folder-name">Folder name</label>
+              <div class="quick-create-row">
+                <input
+                  id="folder-name"
+                  name="name"
+                  type="text"
+                  maxlength="120"
+                  placeholder="Untitled folder"
+                  required
+                />
+                <button type="submit">Create</button>
+              </div>
+            </form>
+
+            <form
+              class="upload-form"
+              action="<%= dashboardPath %>/files"
+              method="post"
+              enctype="multipart/form-data"
+            >
+              <label class="upload-label" for="file-upload">
+                <span class="upload-icon" aria-hidden="true">↑</span>
+                Upload files
+              </label>
+              <input id="file-upload" name="files" type="file" multiple />
+              <button type="submit">Start upload</button>
+            </form>
+          </div>
+        </details>
+
+        <nav class="drive-navigation" aria-label="File views">
+          <a class="drive-nav-item is-active" href="<%= dashboardPath %>" aria-current="page">
+            <span class="drive-nav-icon folder-mini" aria-hidden="true"></span>
+            My Drive
+          </a>
+          <span class="drive-nav-item is-disabled" aria-disabled="true">
+            <span class="drive-nav-icon recent-mini" aria-hidden="true"></span>
+            Recent
+          </span>
+          <span class="drive-nav-item is-disabled" aria-disabled="true">
+            <span class="drive-nav-icon star-mini" aria-hidden="true">☆</span>
+            Starred
+          </span>
+        </nav>
+
+        <section class="storage-card" aria-labelledby="storage-title">
+          <div class="storage-heading">
+            <span class="storage-icon" aria-hidden="true"></span>
+            <h2 id="storage-title">Storage</h2>
+          </div>
+          <div
+            class="storage-meter"
+            role="progressbar"
+            aria-valuenow="<%= storage.percent %>"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-label="Storage used"
+          >
+            <span style="width: <%= storage.percent %>%"></span>
+          </div>
+          <p><%= storage.used %> of <%= storage.total %> used</p>
+        </section>
+      </aside>
+
+      <section class="drive-content" aria-labelledby="dashboard-title">
+        <header class="drive-toolbar">
+          <div>
+            <nav class="breadcrumbs" aria-label="Folder path">
+              <% breadcrumbs.forEach((breadcrumb, index) => { %>
+                <% if (index > 0) { %><span aria-hidden="true">/</span><% } %>
+                <a href="<%= breadcrumb.href %>"><%= breadcrumb.label %></a>
+              <% }) %>
+            </nav>
+            <h1 id="dashboard-title"><%= currentFolderName %></h1>
+            <p>Keep everything organized and close at hand.</p>
+          </div>
+
+          <label class="drive-search">
+            <span class="search-icon" aria-hidden="true"></span>
+            <span class="sr-only">Search this folder</span>
+            <input type="search" placeholder="Search in Drive" />
+          </label>
+        </header>
+
+        <% if (folders.length > 0) { %>
+          <section class="drive-section" aria-labelledby="folders-title">
+            <div class="section-heading">
+              <h2 id="folders-title">Folders</h2>
+              <span><%= folders.length %></span>
+            </div>
+
+            <div class="folder-grid">
+              <% folders.forEach((folder) => { %>
+                <article class="folder-card">
+                  <a class="folder-card-main" href="<%= folder.href %>">
+                    <span class="folder-art" aria-hidden="true"></span>
+                    <span class="folder-details">
+                      <strong><%= folder.name %></strong>
+                      <small><%= folder.itemCount %> items · <%= folder.updatedAt %></small>
+                    </span>
+                  </a>
+
+                  <details class="item-menu">
+                    <summary aria-label="Actions for <%= folder.name %>">•••</summary>
+                    <div class="item-menu-panel">
+                      <form action="<%= folder.renameAction %>" method="post">
+                        <label>
+                          <span>Rename folder</span>
+                          <input name="name" value="<%= folder.name %>" required />
+                        </label>
+                        <button type="submit">Save name</button>
+                      </form>
+                      <form action="<%= folder.deleteAction %>" method="post">
+                        <button class="danger-action" type="submit">Delete folder</button>
+                      </form>
+                    </div>
+                  </details>
+                </article>
+              <% }) %>
+            </div>
+          </section>
+        <% } %>
+
+        <% if (files.length > 0) { %>
+          <section class="drive-section" aria-labelledby="files-title">
+            <div class="section-heading">
+              <h2 id="files-title">Files</h2>
+              <span><%= files.length %></span>
+            </div>
+
+            <div class="file-table" role="table" aria-label="Files">
+              <div class="file-row file-table-heading" role="row">
+                <span role="columnheader">Name</span>
+                <span role="columnheader">Size</span>
+                <span role="columnheader">Modified</span>
+                <span role="columnheader"><span class="sr-only">Actions</span></span>
+              </div>
+
+              <% files.forEach((file) => { %>
+                <div class="file-row" role="row">
+                  <a class="file-name" href="<%= file.downloadUrl %>" role="cell">
+                    <span class="file-type-icon" aria-hidden="true"><%= file.kind %></span>
+                    <span><strong><%= file.name %></strong><small><%= file.kind %> file</small></span>
+                  </a>
+                  <span role="cell"><%= file.size %></span>
+                  <span role="cell"><%= file.updatedAt %></span>
+                  <details class="item-menu" role="cell">
+                    <summary aria-label="Actions for <%= file.name %>">•••</summary>
+                    <div class="item-menu-panel">
+                      <a href="<%= file.downloadUrl %>" download>Download</a>
+                      <form action="<%= file.renameAction %>" method="post">
+                        <label>
+                          <span>Rename file</span>
+                          <input name="name" value="<%= file.name %>" required />
+                        </label>
+                        <button type="submit">Save name</button>
+                      </form>
+                      <form action="<%= file.deleteAction %>" method="post">
+                        <button class="danger-action" type="submit">Delete file</button>
+                      </form>
+                    </div>
+                  </details>
+                </div>
+              <% }) %>
+            </div>
+          </section>
+        <% } %>
+
+        <% if (folders.length === 0 && files.length === 0) { %>
+          <section class="drive-empty-state">
+            <div class="empty-orbit" aria-hidden="true">
+              <span class="empty-folder"></span>
+            </div>
+            <h2>Your Drive is ready</h2>
+            <p>Create a folder or upload a file to begin building your universe.</p>
+            <span>Use the <strong>+ New</strong> button to get started.</span>
+          </section>
+        <% } %>
+      </section>
+    </main>
+  </body>
+</html>

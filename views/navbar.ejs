@@ -1,0 +1,44 @@
+<header class="site-header page-shell">
+  <a class="brand" href="/" aria-label="EasyDrive home">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span>EasyDrive</span>
+  </a>
+
+  <nav class="nav-actions" aria-label="Account navigation">
+    <% if (typeof currentUser !== "undefined" && currentUser) { %>
+      <a
+        class="nav-button dashboard-button"
+        href="/<%= encodeURIComponent(currentUser.username) %>"
+        <% if (currentPage === "dashboard") { %>aria-current="page"<% } %>
+      >
+        My Drive
+      </a>
+      <span class="account-chip" title="Signed in as <%= currentUser.username %>">
+        <span class="account-avatar" aria-hidden="true">
+          <%= currentUser.username.slice(0, 1).toUpperCase() %>
+        </span>
+        <span class="account-name"><%= currentUser.username %></span>
+      </span>
+      <form class="logout-form" action="/log-out" method="post">
+        <button class="logout-button" type="submit">Log out</button>
+      </form>
+    <% } else { %>
+      <a
+        class="nav-button login-button"
+        href="/log-in"
+        <% if (currentPage === "login") { %>aria-current="page"<% } %>
+      >
+        <span>Log in</span>
+        <span class="rocket-particles" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </a>
+      <a
+        class="nav-button signup-button"
+        href="/sign-up"
+        <% if (currentPage === "signup") { %>aria-current="page"<% } %>
+      >
+        <span>Sign up</span>
+        <span class="rocket-particles" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </a>
+    <% } %>
+  </nav>
+</header>

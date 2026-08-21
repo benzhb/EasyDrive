@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="EasyDrive gives your files a simple home among the stars."
+    />
+    <title>EasyDrive — Your space for every file</title>
+    <link rel="stylesheet" href="/styles/style.css" />
+  </head>
+  <body class="home-page">
+    <%- include("navbar", { currentPage: "home" }) %>
+
+    <main class="hero page-shell">
+      <section class="hero-copy" aria-labelledby="hero-title">
+        <p class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          Your personal file universe
+        </p>
+
+        <h1 id="hero-title">
+          Make <span class="cosmic-word">Space</span>
+          <span class="headline-tail">With EasyDrive.</span>
+        </h1>
+
+        <p class="hero-description">
+          A calm, simple home for everything that matters. Keep your files
+          close, your workspace clear, and your digital world
+          <strong>effortlessly organized.</strong>
+        </p>
+
+        <div class="feature-row" aria-label="Highlights">
+          <span class="feature-pill">Simple by design</span>
+          <span class="feature-pill">Your files, your space</span>
+          <span class="feature-pill">Ready when you are</span>
+        </div>
+      </section>
+
+      <div class="space-visual" role="img" aria-label="Files orbiting a glowing planet in deep space">
+        <span class="spark spark-one" aria-hidden="true"></span>
+        <span class="spark spark-two" aria-hidden="true"></span>
+        <span class="spark spark-three" aria-hidden="true"></span>
+        <div class="orbit" aria-hidden="true"></div>
+        <div class="orbit orbit-secondary" aria-hidden="true"></div>
+        <div class="planet" aria-hidden="true"></div>
+
+        <div class="file-card card-one" aria-hidden="true">
+          <span class="file-icon"></span>
+          <span>Projects<small>12 files</small></span>
+        </div>
+
+        <div class="file-card card-two" aria-hidden="true">
+          <span class="file-icon"></span>
+          <span>Memories<small>Synced now</small></span>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
