@@ -77,16 +77,14 @@
             <span class="storage-icon" aria-hidden="true"></span>
             <h2 id="storage-title">Storage</h2>
           </div>
-          <div
+          <progress
             class="storage-meter"
-            role="progressbar"
-            aria-valuenow="<%= storage.percent %>"
-            aria-valuemin="0"
-            aria-valuemax="100"
+            value="<%= storage.percent %>"
+            max="100"
             aria-label="Storage used"
           >
-            <span style="width: <%= storage.percent %>%"></span>
-          </div>
+            <%= storage.percent %>%
+          </progress>
           <p><%= storage.used %> of <%= storage.total %> used</p>
         </section>
       </aside>
