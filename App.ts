@@ -13,8 +13,8 @@ import type { NextFunction, Request, Response } from "express";
 import MainRouter from "./routers/MainRouter.ts";
 import LoginRouter from "./routers/LoginRouter.ts";
 import SignupRouter from "./routers/SignupRouter.ts";
-import UserRouter from "./routers/UserRouter.ts";
 import { NotFoundController } from "./controllers/NotFoundController.ts";
+import UserRouter from "./routers/UserRouter.ts";
 
 //Serialization + local Strategy
 passport.use(strategy);
