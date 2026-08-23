@@ -27,6 +27,11 @@
               action="<%= dashboardPath %>/folders"
               method="post"
             >
+              <input
+                type="hidden"
+                name="folderId"
+                value="<%= currentFolderId ?? '' %>"
+              />
               <label for="folder-name">Folder name</label>
               <div class="quick-create-row">
                 <input
@@ -43,10 +48,15 @@
 
             <form
               class="upload-form"
-              action="<%= dashboardPath %>/files"
+              action="<%= dashboardPath %>/upload<%= currentFolderId === null ? '' : `?folderId=${currentFolderId}` %>"
               method="post"
               enctype="multipart/form-data"
             >
+              <input
+                type="hidden"
+                name="folderId"
+                value="<%= currentFolderId ?? '' %>"
+              />
               <label class="upload-label" for="file-upload">
                 <span class="upload-icon" aria-hidden="true">↑</span>
                 Upload files
@@ -62,14 +72,6 @@
             <span class="drive-nav-icon folder-mini" aria-hidden="true"></span>
             My Drive
           </a>
-          <span class="drive-nav-item is-disabled" aria-disabled="true">
-            <span class="drive-nav-icon recent-mini" aria-hidden="true"></span>
-            Recent
-          </span>
-          <span class="drive-nav-item is-disabled" aria-disabled="true">
-            <span class="drive-nav-icon star-mini" aria-hidden="true">☆</span>
-            Starred
-          </span>
         </nav>
 
         <section class="storage-card" aria-labelledby="storage-title">
@@ -90,6 +92,12 @@
       </aside>
 
       <section class="drive-content" aria-labelledby="dashboard-title">
+        <% if (message) { %>
+          <p class="drive-message is-<%= message.tone %>" role="status">
+            <%= message.text %>
+          </p>
+        <% } %>
+
         <header class="drive-toolbar">
           <div>
             <nav class="breadcrumbs" aria-label="Folder path">
@@ -99,7 +107,6 @@
               <% }) %>
             </nav>
             <h1 id="dashboard-title"><%= currentFolderName %></h1>
-            <p>Keep everything organized and close at hand.</p>
           </div>
 
           <label class="drive-search">

@@ -24,7 +24,6 @@ pnpm-debug.log*
 .idea/
 
 # Temporary uploads
-uploads/
 tmp/
 
 # Supabase local state

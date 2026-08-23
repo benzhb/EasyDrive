@@ -15,8 +15,8 @@ export const signupValidators: ValidationChain[] = [
         .withMessage("Username contains invalid characters"),
 
     body("password")
-        .isLength({ min: 8 })
-        .withMessage("Password must be at least 8 characters"),
+        .isLength({ min: 8, max: 20 })
+        .withMessage("Password must be 8 - 20 characters"),
 
     body("confirmPassword").custom((value, { req }) => {
         if (value !== req.body.password) {

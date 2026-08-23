@@ -8,6 +8,7 @@ import {
 } from "./db/authentication.ts";
 import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
+import { PrismaSessionStore } from "@quixo3/prisma-session-store";
 
 //Routers
 import MainRouter from "./routers/MainRouter.ts";
@@ -15,6 +16,7 @@ import LoginRouter from "./routers/LoginRouter.ts";
 import SignupRouter from "./routers/SignupRouter.ts";
 import { NotFoundController } from "./controllers/NotFoundController.ts";
 import UserRouter from "./routers/UserRouter.ts";
+import { prisma } from "./lib/prisma.ts";
 
 //Serialization + local Strategy
 passport.use(strategy);
@@ -40,11 +42,18 @@ app.use(
         secret: sessionSecret,
         resave: false,
         saveUninitialized: false,
+
+        store: new PrismaSessionStore(prisma, {
+            checkPeriod: 2 * 60 * 1000,
+            dbRecordIdIsSessionId: true,
+            dbRecordIdFunction: undefined,
+        }),
+
         cookie: {
             httpOnly: true,
             sameSite: "lax",
             secure: process.env.NODE_ENV === "production",
-            maxAge: 1000 * 60 * 60 * 24, // 24 hours
+            maxAge: 1000 * 60 * 60 * 24,
         },
     }),
 );

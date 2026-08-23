@@ -12,9 +12,53 @@ datasource db {
   provider = "postgresql"
 }
 
-model User { 
-  id    Int     @id @default(autoincrement()) 
-  username String  @unique
-  hashedPassword  String //hashed
-} 
+model User {
+  id                Int          @id @default(autoincrement())
+  username          String       @unique
+  hashedPassword    String
+  storageUsedBytes  Int          @default(0)
+  storageLimitBytes Int          @default(26214400)
+  folders           Folder[]
+  files             StoredFile[]
+}
 
+model Session {
+  id        String   @id
+  sid       String   @unique
+  data      String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model Folder {
+  id        Int          @id @default(autoincrement())
+  name      String
+  ownerId   Int
+  parentId  Int?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  owner     User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parent    Folder?      @relation("FolderChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children  Folder[]     @relation("FolderChildren")
+  files     StoredFile[]
+
+  @@index([ownerId, parentId])
+}
+
+model StoredFile {
+  id              Int      @id @default(autoincrement())
+  name            String
+  mimeType        String
+  sizeBytes       Int
+  storageKey      String   @unique
+  storageProvider String   @default("supabase")
+  ownerId         Int
+  folderId        Int?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  owner           User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folder          Folder?  @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, folderId])
+}

@@ -11,12 +11,15 @@ dashboard designed for organizing folders and files.
 - Account creation with password hashing
 - Passport authentication and persistent sessions
 - Private, owner-only user dashboards
+- Nested folder creation, navigation, renaming, and deletion
+- Supabase file uploads, signed downloads, renaming, deletion, and storage quotas
 - Responsive EJS interface for folders, files, storage usage, and navigation
 - PostgreSQL database access through Prisma
 
-File uploads and folder CRUD are the next phase. Supabase Storage is planned for
-the file contents, while PostgreSQL will hold searchable metadata and ownership
-information. Each user will receive a 25 MB storage allowance.
+Uploaded file contents live in a private Supabase Storage bucket. Multer uses
+the gitignored local `tmp/uploads/` directory only while a request is being
+processed. PostgreSQL stores searchable metadata, ownership, and the virtual
+folder hierarchy. Each user receives a 25 MB storage allowance.
 
 ## Built with
 
