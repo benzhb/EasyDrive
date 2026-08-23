@@ -4,6 +4,7 @@ import {
     validationResult,
 } from "express-validator";
 import type { NextFunction, Request, Response } from "express";
+import bcrypt from "bcryptjs";
 
 export const signupValidators: ValidationChain[] = [
     body("username")
@@ -15,8 +16,13 @@ export const signupValidators: ValidationChain[] = [
         .withMessage("Username contains invalid characters"),
 
     body("password")
+        .isString()
+        .bail()
         .isLength({ min: 8, max: 20 })
-        .withMessage("Password must be 8 - 20 characters"),
+        .withMessage("Password must be 8–20 characters")
+        .bail()
+        .custom((value) => !bcrypt.truncates(value))
+        .withMessage("Password is too long when encoded"),
 
     body("confirmPassword").custom((value, { req }) => {
         if (value !== req.body.password) {

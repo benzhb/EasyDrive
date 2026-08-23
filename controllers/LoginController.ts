@@ -1,5 +1,10 @@
 import type { NextFunction, Request, Response } from "express";
 import passport from "passport";
+import {
+  csrfCookieName,
+  sessionCookieName,
+  sessionCookieOptions,
+} from "../lib/security.ts";
 
 export const LoginPage = (req: Request, res: Response): void => {
   if (req.isAuthenticated()) {
@@ -64,7 +69,13 @@ export const Logout = (
         return;
       }
 
-      res.clearCookie("connect.sid");
+      res.clearCookie(sessionCookieName, sessionCookieOptions);
+      res.clearCookie(csrfCookieName, {
+        httpOnly: true,
+        sameSite: "strict",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+      });
       res.redirect("/");
     });
   });

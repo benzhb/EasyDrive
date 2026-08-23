@@ -1,18 +1,48 @@
 import type { NextFunction, Request, Response } from "express";
+import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../lib/prisma.ts";
 import {
   directoryRedirect,
   parsePositiveInteger,
 } from "../lib/drivePaths.ts";
 import {
-  deleteStoredFile,
+  createStorageKey,
   deleteTemporaryFile,
   getFileDownloadTarget,
   persistUploadedFile,
-  type PersistedUpload,
+  SUPABASE_STORAGE_PROVIDER,
 } from "../lib/fileStorage.ts";
+import {
+  canCreateChildFolder,
+  folderDepthIsAllowed,
+  getOwnedDescendantFolderIds,
+  getOwnedFolderTrail,
+} from "../lib/folders.ts";
+import {
+  MAX_FOLDERS_PER_USER,
+  MAX_STORED_FILES_PER_USER,
+} from "../lib/limits.ts";
+import { processStorageDeletionJobs } from "../lib/storageCleanup.ts";
 
 class StorageQuotaExceededError extends Error {}
+class FileLimitExceededError extends Error {}
+class FolderLimitExceededError extends Error {}
+class FolderDepthExceededError extends Error {}
+class OwnedFolderNotFoundError extends Error {}
+class OwnedFileNotFoundError extends Error {}
+
+const UPLOAD_CLEANUP_GUARD_MS = 15 * 60 * 1000;
+const USER_MUTATION_TIMEOUT_MS = 2 * 60 * 1000;
+const MAX_POSTGRES_INTEGER = 2_147_483_647;
+
+type TransactionClient = Prisma.TransactionClient;
+
+interface StorageObjectReference {
+  ownerId: number;
+  sizeBytes: number;
+  storageKey: string;
+  storageProvider: string;
+}
 
 const normalizeName = (value: unknown, maxLength: number): string | null => {
   if (typeof value !== "string") return null;
@@ -47,24 +77,120 @@ const requestFiles = (req: Request): Express.Multer.File[] =>
 const cleanUpTemporaryFiles = async (
   files: Express.Multer.File[],
 ): Promise<void> => {
-  await Promise.allSettled(files.map((file) => deleteTemporaryFile(file.path)));
+  const results = await Promise.allSettled(
+    files.map((file) => deleteTemporaryFile(file.path)),
+  );
+
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("Unable to remove temporary upload", result.reason);
+    }
+  }
 };
 
-const cleanUpPersistedFiles = async (
-  files: PersistedUpload[],
+const lockUser = async (
+  transaction: TransactionClient,
+  userId: number,
 ): Promise<void> => {
-  await Promise.allSettled(
-    files.map((file) =>
-      deleteStoredFile(file.storageProvider, file.storageKey),
-    ),
+  const users = await transaction.$queryRaw<Array<{ id: number }>>(Prisma.sql`
+    SELECT "id"
+    FROM "User"
+    WHERE "id" = ${userId}
+    FOR UPDATE
+  `);
+
+  if (users.length !== 1) throw new Error("Authenticated user no longer exists");
+};
+
+const runUserMutation = async <T>(
+  userId: number,
+  work: (transaction: TransactionClient) => Promise<T>,
+): Promise<T> =>
+  prisma.$transaction(
+    async (transaction) => {
+      await lockUser(transaction, userId);
+      return work(transaction);
+    },
+    { maxWait: 10_000, timeout: USER_MUTATION_TIMEOUT_MS },
+  );
+
+const exactBilledStorageUsage = async (
+  transaction: TransactionClient,
+  userId: number,
+): Promise<number> => {
+  const [storedFiles, pendingDeletions] = await Promise.all([
+    transaction.storedFile.aggregate({
+      where: { ownerId: userId },
+      _sum: { sizeBytes: true },
+    }),
+    transaction.storageDeletion.aggregate({
+      where: { ownerId: userId },
+      _sum: { sizeBytes: true },
+    }),
+  ]);
+
+  return (
+    (storedFiles._sum.sizeBytes ?? 0) +
+    (pendingDeletions._sum.sizeBytes ?? 0)
   );
 };
 
-const requireOwnedFolder = async (folderId: number, ownerId: number) =>
-  prisma.folder.findFirst({
-    where: { id: folderId, ownerId },
-    select: { id: true, parentId: true },
+const reconcileStorageUsage = async (
+  transaction: TransactionClient,
+  userId: number,
+): Promise<number> => {
+  const storageUsedBytes = await exactBilledStorageUsage(transaction, userId);
+  await transaction.user.update({
+    where: { id: userId },
+    data: { storageUsedBytes: Math.min(storageUsedBytes, MAX_POSTGRES_INTEGER) },
   });
+  return storageUsedBytes;
+};
+
+const enqueueStorageDeletions = async (
+  transaction: TransactionClient,
+  files: StorageObjectReference[],
+  nextAttemptAt = new Date(),
+): Promise<void> => {
+  if (files.length === 0) return;
+
+  await transaction.storageDeletion.createMany({
+    data: files.map((file) => ({
+      ownerId: file.ownerId,
+      sizeBytes: file.sizeBytes,
+      storageKey: file.storageKey,
+      storageProvider: file.storageProvider,
+      nextAttemptAt,
+    })),
+    skipDuplicates: true,
+  });
+};
+
+const accelerateStorageCleanup = async (
+  files: StorageObjectReference[],
+): Promise<void> => {
+  if (files.length === 0) return;
+
+  try {
+    await prisma.storageDeletion.updateMany({
+      where: { storageKey: { in: files.map(({ storageKey }) => storageKey) } },
+      data: { nextAttemptAt: new Date() },
+    });
+  } catch (error) {
+    console.error("Unable to schedule failed upload cleanup", error);
+  }
+
+  void processStorageDeletionJobs(files.map(({ storageKey }) => storageKey));
+};
+
+const redirectToDirectoryError = (
+  res: Response,
+  username: string,
+  folderId: number | null,
+  error: string,
+): void => {
+  res.redirect(303, directoryRedirect(username, folderId, { error }));
+};
 
 export const createFolder = async (
   req: Request,
@@ -80,34 +206,99 @@ export const createFolder = async (
     return;
   }
 
+  if (!name) {
+    redirectToDirectoryError(
+      res,
+      user.username,
+      parent.id,
+      "folder-name-invalid",
+    );
+    return;
+  }
+
   try {
-    if (parent.id !== null && !(await requireOwnedFolder(parent.id, user.id))) {
-      res.status(404).render("404");
-      return;
-    }
+    await runUserMutation(user.id, async (transaction) => {
+      const folderCount = await transaction.folder.count({
+        where: { ownerId: user.id },
+      });
+      if (folderCount >= MAX_FOLDERS_PER_USER) {
+        throw new FolderLimitExceededError();
+      }
 
-    if (!name) {
-      res.redirect(
-        303,
-        directoryRedirect(user.username, parent.id, {
-          error: "folder-name-invalid",
-        }),
-      );
-      return;
-    }
+      if (parent.id !== null) {
+        const trail = await getOwnedFolderTrail(transaction, parent.id, user.id);
+        if (!trail) throw new OwnedFolderNotFoundError();
+        if (!canCreateChildFolder(trail)) {
+          throw new FolderDepthExceededError();
+        }
+      }
 
-    await prisma.folder.create({
-      data: {
-        name,
-        ownerId: user.id,
-        parentId: parent.id,
-      },
+      await transaction.folder.create({
+        data: {
+          name,
+          ownerId: user.id,
+          parentId: parent.id,
+        },
+      });
     });
 
     res.redirect(
       303,
       directoryRedirect(user.username, parent.id, { notice: "folder-created" }),
     );
+  } catch (error) {
+    if (error instanceof OwnedFolderNotFoundError) {
+      res.status(404).render("404");
+      return;
+    }
+    if (error instanceof FolderLimitExceededError) {
+      redirectToDirectoryError(res, user.username, parent.id, "folder-limit");
+      return;
+    }
+    if (error instanceof FolderDepthExceededError) {
+      redirectToDirectoryError(res, user.username, parent.id, "folder-depth");
+      return;
+    }
+    next(error);
+  }
+};
+
+export const requireUploadCapacity = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  const user = res.locals.authorizedDashboardUser;
+  const folderId = optionalFolderId(req.query.folderId);
+  const redirectFolderId = folderId.valid ? folderId.id : null;
+
+  try {
+    if (user.storageUsedBytes >= user.storageLimitBytes) {
+      redirectToDirectoryError(
+        res,
+        user.username,
+        redirectFolderId,
+        "storage-limit",
+      );
+      return;
+    }
+
+    const [storedFileCount, pendingDeletionCount] = await Promise.all([
+      prisma.storedFile.count({ where: { ownerId: user.id } }),
+      prisma.storageDeletion.count({ where: { ownerId: user.id } }),
+    ]);
+    const fileCount = storedFileCount + pendingDeletionCount;
+    if (fileCount >= MAX_STORED_FILES_PER_USER) {
+      redirectToDirectoryError(
+        res,
+        user.username,
+        redirectFolderId,
+        "file-limit",
+      );
+      return;
+    }
+
+    next();
   } catch (error) {
     next(error);
   }
@@ -130,93 +321,129 @@ export const uploadFiles = async (
 
   const folderId = folderInput.id;
   const totalUploadBytes = files.reduce((total, file) => total + file.size, 0);
-  const persistedFiles: PersistedUpload[] = [];
+  const preparedFiles = files.map((file) => ({
+    file,
+    ownerId: user.id,
+    sizeBytes: file.size,
+    storageKey: createStorageKey(user.id),
+    storageProvider: SUPABASE_STORAGE_PROVIDER,
+  }));
+  const storageKeys = preparedFiles.map(({ storageKey }) => storageKey);
+  let cleanupGuardsCreated = false;
 
   try {
-    if (folderId !== null && !(await requireOwnedFolder(folderId, user.id))) {
-      await cleanUpTemporaryFiles(files);
-      res.status(404).render("404");
-      return;
-    }
-
     if (files.length === 0) {
-      res.redirect(
-        303,
-        directoryRedirect(user.username, folderId, { error: "no-files" }),
-      );
+      redirectToDirectoryError(res, user.username, folderId, "no-files");
       return;
     }
 
     if (totalUploadBytes > user.storageLimitBytes) {
-      await cleanUpTemporaryFiles(files);
-      res.redirect(
-        303,
-        directoryRedirect(user.username, folderId, {
-          error: "storage-limit",
-        }),
-      );
+      redirectToDirectoryError(res, user.username, folderId, "storage-limit");
       return;
     }
 
-    for (const file of files) {
-      persistedFiles.push(
-        await persistUploadedFile(file.path, user.id, file.mimetype),
-      );
-    }
+    await prisma.storageDeletion.createMany({
+      data: preparedFiles.map(({ sizeBytes, storageKey, storageProvider }) => ({
+        ownerId: user.id,
+        sizeBytes,
+        storageKey,
+        storageProvider,
+        nextAttemptAt: new Date(Date.now() + UPLOAD_CLEANUP_GUARD_MS),
+      })),
+    });
+    cleanupGuardsCreated = true;
 
-    // Multer only stages files locally. Once Supabase has each object, these
-    // temporary copies are no longer needed.
-    await cleanUpTemporaryFiles(files);
-
-    await prisma.$transaction(async (transaction) => {
-      const quotaReservation = await transaction.user.updateMany({
-        where: {
-          id: user.id,
-          storageUsedBytes: {
-            lte: user.storageLimitBytes - totalUploadBytes,
-          },
-        },
-        data: {
-          storageUsedBytes: { increment: totalUploadBytes },
-        },
+    await runUserMutation(user.id, async (transaction) => {
+      const databaseUser = await transaction.user.findUnique({
+        where: { id: user.id },
+        select: { storageLimitBytes: true },
       });
+      if (!databaseUser) throw new Error("Authenticated user no longer exists");
 
-      if (quotaReservation.count !== 1) {
+      if (folderId !== null) {
+        const trail = await getOwnedFolderTrail(transaction, folderId, user.id);
+        if (!trail) throw new OwnedFolderNotFoundError();
+        if (!folderDepthIsAllowed(trail)) throw new FolderDepthExceededError();
+      }
+
+      const [storedFileCount, pendingDeletionCount, currentUsage] =
+        await Promise.all([
+          transaction.storedFile.count({ where: { ownerId: user.id } }),
+          transaction.storageDeletion.count({
+            where: {
+              ownerId: user.id,
+              storageKey: { notIn: storageKeys },
+            },
+          }),
+          exactBilledStorageUsage(transaction, user.id),
+        ]);
+      const fileCount = storedFileCount + pendingDeletionCount;
+
+      if (fileCount + files.length > MAX_STORED_FILES_PER_USER) {
+        throw new FileLimitExceededError();
+      }
+      if (currentUsage > databaseUser.storageLimitBytes) {
         throw new StorageQuotaExceededError();
       }
 
+      await transaction.user.update({
+        where: { id: user.id },
+        data: { storageUsedBytes: currentUsage },
+      });
+
+      for (const preparedFile of preparedFiles) {
+        await persistUploadedFile(
+          preparedFile.file.path,
+          preparedFile.storageKey,
+          preparedFile.file.mimetype,
+        );
+      }
+
       await transaction.storedFile.createMany({
-        data: files.map((file, index) => ({
+        data: preparedFiles.map(({ file, storageKey, storageProvider }) => ({
           name: uploadedFileName(file.originalname),
           mimeType: file.mimetype || "application/octet-stream",
           sizeBytes: file.size,
-          storageKey: persistedFiles[index].storageKey,
-          storageProvider: persistedFiles[index].storageProvider,
+          storageKey,
+          storageProvider,
           ownerId: user.id,
           folderId,
         })),
       });
+
+      await transaction.storageDeletion.deleteMany({
+        where: { storageKey: { in: storageKeys } },
+      });
     });
 
+    cleanupGuardsCreated = false;
     res.redirect(
       303,
       directoryRedirect(user.username, folderId, { notice: "files-uploaded" }),
     );
   } catch (error) {
-    await cleanUpPersistedFiles(persistedFiles);
-    await cleanUpTemporaryFiles(files);
+    if (cleanupGuardsCreated) await accelerateStorageCleanup(preparedFiles);
 
+    if (error instanceof OwnedFolderNotFoundError) {
+      res.status(404).render("404");
+      return;
+    }
     if (error instanceof StorageQuotaExceededError) {
-      res.redirect(
-        303,
-        directoryRedirect(user.username, folderId, {
-          error: "storage-limit",
-        }),
-      );
+      redirectToDirectoryError(res, user.username, folderId, "storage-limit");
+      return;
+    }
+    if (error instanceof FileLimitExceededError) {
+      redirectToDirectoryError(res, user.username, folderId, "file-limit");
+      return;
+    }
+    if (error instanceof FolderDepthExceededError) {
+      redirectToDirectoryError(res, user.username, folderId, "folder-depth");
       return;
     }
 
     next(error);
+  } finally {
+    await cleanUpTemporaryFiles(files);
   }
 };
 
@@ -233,32 +460,44 @@ export const renameFolder = async (
     return;
   }
 
-  try {
-    const folder = await requireOwnedFolder(folderId, user.id);
-    if (!folder) {
-      res.status(404).render("404");
-      return;
-    }
+  const name = normalizeName(req.body.name, 120);
 
-    const name = normalizeName(req.body.name, 120);
+  try {
+    const parentId = await runUserMutation(user.id, async (transaction) => {
+      const folder = await transaction.folder.findFirst({
+        where: { id: folderId, ownerId: user.id },
+        select: { id: true, parentId: true },
+      });
+      if (!folder) throw new OwnedFolderNotFoundError();
+
+      if (!name) return folder.parentId;
+
+      await transaction.folder.update({
+        where: { id: folder.id },
+        data: { name },
+      });
+      return folder.parentId;
+    });
+
     if (!name) {
-      res.redirect(
-        303,
-        directoryRedirect(user.username, folder.parentId, {
-          error: "folder-name-invalid",
-        }),
+      redirectToDirectoryError(
+        res,
+        user.username,
+        parentId,
+        "folder-name-invalid",
       );
       return;
     }
 
-    await prisma.folder.update({ where: { id: folder.id }, data: { name } });
     res.redirect(
       303,
-      directoryRedirect(user.username, folder.parentId, {
-        notice: "folder-renamed",
-      }),
+      directoryRedirect(user.username, parentId, { notice: "folder-renamed" }),
     );
   } catch (error) {
+    if (error instanceof OwnedFolderNotFoundError) {
+      res.status(404).render("404");
+      return;
+    }
     next(error);
   }
 };
@@ -277,77 +516,52 @@ export const deleteFolder = async (
   }
 
   try {
-    const folder = await requireOwnedFolder(folderId, user.id);
-    if (!folder) {
-      res.status(404).render("404");
-      return;
-    }
+    const deletion = await runUserMutation(user.id, async (transaction) => {
+      const folder = await transaction.folder.findFirst({
+        where: { id: folderId, ownerId: user.id },
+        select: { id: true, parentId: true },
+      });
+      if (!folder) throw new OwnedFolderNotFoundError();
 
-    const allFolders = await prisma.folder.findMany({
-      where: { ownerId: user.id },
-      select: { id: true, parentId: true },
+      const deletedFolderIds = await getOwnedDescendantFolderIds(
+        transaction,
+        folder.id,
+        user.id,
+      );
+      const storedFiles = await transaction.storedFile.findMany({
+        where: {
+          ownerId: user.id,
+          folderId: { in: deletedFolderIds },
+        },
+        select: {
+          ownerId: true,
+          sizeBytes: true,
+          storageKey: true,
+          storageProvider: true,
+        },
+      });
+
+      await enqueueStorageDeletions(transaction, storedFiles);
+      await transaction.folder.delete({ where: { id: folder.id } });
+      await reconcileStorageUsage(transaction, user.id);
+      return {
+        parentId: folder.parentId,
+        storageKeys: storedFiles.map(({ storageKey }) => storageKey),
+      };
     });
-    const deletedFolderIds = new Set<number>([folder.id]);
 
-    let foundChild = true;
-    while (foundChild) {
-      foundChild = false;
-      for (const possibleChild of allFolders) {
-        if (
-          possibleChild.parentId !== null &&
-          deletedFolderIds.has(possibleChild.parentId) &&
-          !deletedFolderIds.has(possibleChild.id)
-        ) {
-          deletedFolderIds.add(possibleChild.id);
-          foundChild = true;
-        }
-      }
-    }
-
-    const storedFiles = await prisma.storedFile.findMany({
-      where: {
-        ownerId: user.id,
-        folderId: { in: [...deletedFolderIds] },
-      },
-      select: {
-        sizeBytes: true,
-        storageKey: true,
-        storageProvider: true,
-      },
-    });
-    const deletedBytes = storedFiles.reduce(
-      (total, file) => total + file.sizeBytes,
-      0,
-    );
-
-    await prisma.$transaction([
-      prisma.folder.delete({ where: { id: folder.id } }),
-      prisma.user.update({
-        where: { id: user.id },
-        data: { storageUsedBytes: { decrement: deletedBytes } },
-      }),
-    ]);
-
-    // Future Supabase boundary: enqueue these object deletions in a durable
-    // cleanup job so a temporary Storage outage cannot leave billable orphans.
-    const deletionResults = await Promise.allSettled(
-      storedFiles.map((file) =>
-        deleteStoredFile(file.storageProvider, file.storageKey),
-      ),
-    );
-    for (const result of deletionResults) {
-      if (result.status === "rejected") {
-        console.error("Unable to remove stored file after folder deletion", result.reason);
-      }
-    }
-
+    await processStorageDeletionJobs(deletion.storageKeys);
     res.redirect(
       303,
-      directoryRedirect(user.username, folder.parentId, {
+      directoryRedirect(user.username, deletion.parentId, {
         notice: "folder-deleted",
       }),
     );
   } catch (error) {
+    if (error instanceof OwnedFolderNotFoundError) {
+      res.status(404).render("404");
+      return;
+    }
     next(error);
   }
 };
@@ -405,36 +619,39 @@ export const renameFile = async (
     return;
   }
 
+  const name = normalizeName(req.body.name, 255);
+
   try {
-    const file = await prisma.storedFile.findFirst({
-      where: { id: fileId, ownerId: user.id },
-      select: { id: true, folderId: true },
+    const folderId = await runUserMutation(user.id, async (transaction) => {
+      const file = await transaction.storedFile.findFirst({
+        where: { id: fileId, ownerId: user.id },
+        select: { id: true, folderId: true },
+      });
+      if (!file) throw new OwnedFileNotFoundError();
+
+      if (name) {
+        await transaction.storedFile.update({
+          where: { id: file.id },
+          data: { name },
+        });
+      }
+      return file.folderId;
     });
 
-    if (!file) {
+    if (!name) {
+      redirectToDirectoryError(res, user.username, folderId, "file-name-invalid");
+      return;
+    }
+
+    res.redirect(
+      303,
+      directoryRedirect(user.username, folderId, { notice: "file-renamed" }),
+    );
+  } catch (error) {
+    if (error instanceof OwnedFileNotFoundError) {
       res.status(404).render("404");
       return;
     }
-
-    const name = normalizeName(req.body.name, 255);
-    if (!name) {
-      res.redirect(
-        303,
-        directoryRedirect(user.username, file.folderId, {
-          error: "file-name-invalid",
-        }),
-      );
-      return;
-    }
-
-    await prisma.storedFile.update({ where: { id: file.id }, data: { name } });
-    res.redirect(
-      303,
-      directoryRedirect(user.username, file.folderId, {
-        notice: "file-renamed",
-      }),
-    );
-  } catch (error) {
     next(error);
   }
 };
@@ -453,45 +670,38 @@ export const deleteFile = async (
   }
 
   try {
-    const file = await prisma.storedFile.findFirst({
-      where: { id: fileId, ownerId: user.id },
-      select: {
-        id: true,
-        folderId: true,
-        sizeBytes: true,
-        storageKey: true,
-        storageProvider: true,
-      },
+    const deletion = await runUserMutation(user.id, async (transaction) => {
+      const file = await transaction.storedFile.findFirst({
+        where: { id: fileId, ownerId: user.id },
+        select: {
+          id: true,
+          folderId: true,
+          ownerId: true,
+          sizeBytes: true,
+          storageKey: true,
+          storageProvider: true,
+        },
+      });
+      if (!file) throw new OwnedFileNotFoundError();
+
+      await enqueueStorageDeletions(transaction, [file]);
+      await transaction.storedFile.delete({ where: { id: file.id } });
+      await reconcileStorageUsage(transaction, user.id);
+      return { folderId: file.folderId, storageKey: file.storageKey };
     });
 
-    if (!file) {
-      res.status(404).render("404");
-      return;
-    }
-
-    await prisma.$transaction([
-      prisma.storedFile.delete({ where: { id: file.id } }),
-      prisma.user.update({
-        where: { id: user.id },
-        data: { storageUsedBytes: { decrement: file.sizeBytes } },
-      }),
-    ]);
-
-    // Future Supabase boundary: this helper will remove the object from the
-    // private Supabase bucket. A production cleanup queue should retry failure.
-    try {
-      await deleteStoredFile(file.storageProvider, file.storageKey);
-    } catch (storageError) {
-      console.error("Unable to remove stored file after metadata deletion", storageError);
-    }
-
+    await processStorageDeletionJobs([deletion.storageKey]);
     res.redirect(
       303,
-      directoryRedirect(user.username, file.folderId, {
+      directoryRedirect(user.username, deletion.folderId, {
         notice: "file-deleted",
       }),
     );
   } catch (error) {
+    if (error instanceof OwnedFileNotFoundError) {
+      res.status(404).render("404");
+      return;
+    }
     next(error);
   }
 };

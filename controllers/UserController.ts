@@ -2,6 +2,10 @@ import path from "node:path";
 import type { NextFunction, Request, Response } from "express";
 import { prisma } from "../lib/prisma.ts";
 import { directoryPath, parsePositiveInteger } from "../lib/drivePaths.ts";
+import {
+  folderDepthIsAllowed,
+  getOwnedFolderTrail,
+} from "../lib/folders.ts";
 
 export interface DashboardFolderView {
   id: number;
@@ -95,6 +99,9 @@ const dashboardMessage = (req: Request): DashboardMessage | null => {
     "upload-invalid": "Upload up to five files at a time.",
     "storage-limit": "That upload would exceed your storage limit.",
     "no-files": "Choose at least one file to upload.",
+    "file-limit": "You have reached the maximum number of stored files.",
+    "folder-limit": "You have reached the maximum number of folders.",
+    "folder-depth": "Folders cannot be nested any deeper.",
   };
   const notice = queryValue(req.query.notice);
   const error = queryValue(req.query.error);
@@ -124,15 +131,16 @@ export const userDashboardPage = async (
   }
 
   try {
-    const currentFolder =
+    const folderTrail =
       currentFolderId === null
         ? null
-        : await prisma.folder.findFirst({
-            where: { id: currentFolderId, ownerId: user.id },
-            select: { id: true, name: true, parentId: true },
-          });
+        : await getOwnedFolderTrail(prisma, currentFolderId, user.id);
+    const currentFolder = folderTrail?.at(-1) ?? null;
 
-    if (currentFolderId !== null && !currentFolder) {
+    if (
+      currentFolderId !== null &&
+      (!currentFolder || !folderTrail || !folderDepthIsAllowed(folderTrail))
+    ) {
       res.status(404).render("404");
       return;
     }
@@ -156,21 +164,7 @@ export const userDashboardPage = async (
       { label: "My Drive", href: dashboardPath },
     ];
 
-    if (currentFolder) {
-      const folderTrail: Array<{ id: number; name: string; parentId: number | null }> = [];
-      let trailFolder: typeof currentFolder | null = currentFolder;
-
-      while (trailFolder) {
-        folderTrail.unshift(trailFolder);
-        trailFolder =
-          trailFolder.parentId === null
-            ? null
-            : await prisma.folder.findFirst({
-                where: { id: trailFolder.parentId, ownerId: user.id },
-                select: { id: true, name: true, parentId: true },
-              });
-      }
-
+    if (folderTrail) {
       for (const folder of folderTrail) {
         breadcrumbs.push({
           label: folder.name,

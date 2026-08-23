@@ -2,7 +2,11 @@ import { mkdirSync } from "node:fs";
 import type { NextFunction, Request, Response } from "express";
 import multer from "multer";
 import { directoryRedirect, parsePositiveInteger } from "./drivePaths.ts";
-import { TEMP_UPLOAD_ROOT } from "./fileStorage.ts";
+import { deleteTemporaryFile, TEMP_UPLOAD_ROOT } from "./fileStorage.ts";
+import {
+  csrfTokenMatches,
+  InvalidCsrfTokenError,
+} from "./security.ts";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const MAX_FILES_PER_UPLOAD = 5;
@@ -14,7 +18,15 @@ const upload = multer({
   limits: {
     fileSize: MAX_UPLOAD_BYTES,
     files: MAX_FILES_PER_UPLOAD,
-    fields: 1,
+    fields: 2,
+  },
+  fileFilter: (req, file, callback) => {
+    if (!csrfTokenMatches(req)) {
+      callback(new InvalidCsrfTokenError());
+      return;
+    }
+
+    callback(null, true);
   },
 });
 
@@ -28,6 +40,13 @@ export const receiveFileUploads = (
   receiveFiles(req, res, (error: unknown) => {
     if (!error) {
       next();
+      return;
+    }
+
+    if (error instanceof InvalidCsrfTokenError) {
+      res
+        .status(403)
+        .send("Invalid or expired form token. Please reload and try again.");
       return;
     }
 
@@ -47,4 +66,21 @@ export const receiveFileUploads = (
       }),
     );
   });
+};
+
+export const requireUploadCsrfToken = async (
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  if (csrfTokenMatches(req)) {
+    next();
+    return;
+  }
+
+  const files: Express.Multer.File[] = Array.isArray(req.files) ? req.files : [];
+  await Promise.allSettled(files.map((file) => deleteTemporaryFile(file.path)));
+  res
+    .status(403)
+    .send("Invalid or expired form token. Please reload and try again.");
 };

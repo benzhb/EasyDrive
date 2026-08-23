@@ -31,6 +31,7 @@
         <% } %>
 
         <form class="signup-form" action="/sign-up" method="post">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
           <label class="form-field" for="username">
             <span class="form-label">Username</span>
             <input
@@ -40,6 +41,8 @@
               type="text"
               autocomplete="username"
               placeholder="Choose a username"
+              minlength="3"
+              maxlength="30"
               value="<%= values.username %>"
               spellcheck="false"
               required
@@ -56,6 +59,8 @@
               type="password"
               autocomplete="new-password"
               placeholder="Create a password"
+              minlength="8"
+              maxlength="20"
               required
             />
           </label>
@@ -69,6 +74,8 @@
               type="password"
               autocomplete="new-password"
               placeholder="Enter your password again"
+              minlength="8"
+              maxlength="20"
               required
             />
           </label>

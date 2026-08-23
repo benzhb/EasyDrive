@@ -3,6 +3,9 @@ import { Strategy as LocalStrategy } from "passport-local";
 import bcrypt from "bcryptjs";
 import passport from "passport";
 
+const DUMMY_PASSWORD_HASH =
+  "$2b$12$geEqBRIK6dGPjqq6By3BjuSR69knY8GAW3OA6xlaJqupX2g4DBalm";
+
 declare global {
   namespace Express {
     interface User {
@@ -20,17 +23,13 @@ export const strategy = new LocalStrategy(async (username, password, done) => {
       where: { username },
     });
 
-    if (!databaseUser) {
-      return done(null, false, { message: "Incorrect username" });
-    }
-
     const passwordMatches = await bcrypt.compare(
       password,
-      databaseUser.hashedPassword,
+      databaseUser?.hashedPassword ?? DUMMY_PASSWORD_HASH,
     );
 
-    if (!passwordMatches) {
-      return done(null, false, { message: "Incorrect password" });
+    if (!databaseUser || !passwordMatches) {
+      return done(null, false, { message: "Incorrect username or password" });
     }
 
     return done(null, {

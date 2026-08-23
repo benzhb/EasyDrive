@@ -62,3 +62,18 @@ model StoredFile {
 
   @@index([ownerId, folderId])
 }
+
+model StorageDeletion {
+  id              Int      @id @default(autoincrement())
+  ownerId         Int
+  sizeBytes       Int      @default(0)
+  storageKey      String   @unique
+  storageProvider String
+  attempts        Int      @default(0)
+  nextAttemptAt   DateTime @default(now())
+  lastError       String?
+  createdAt       DateTime @default(now())
+
+  @@index([ownerId])
+  @@index([nextAttemptAt])
+}

@@ -1,0 +1,17 @@
+export const MAX_USERS = 40;
+
+export const MAX_FOLDERS_PER_USER = 500;
+export const MAX_FOLDER_DEPTH = 20;
+export const MAX_STORED_FILES_PER_USER = 1_000;
+
+export const AUTH_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+export const AUTH_RATE_LIMIT_GLOBAL_MAX = 200;
+export const AUTH_RATE_LIMIT_IP_MAX = 20;
+export const SIGNUP_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+export const SIGNUP_RATE_LIMIT_IP_MAX = 5;
+
+export const DRIVE_MUTATION_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+export const DRIVE_MUTATION_RATE_LIMIT_MAX = 120;
+export const UPLOAD_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+export const UPLOAD_RATE_LIMIT_MAX = 30;
+export const UPLOAD_RATE_LIMIT_GLOBAL_MAX = 200;

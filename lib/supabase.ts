@@ -22,4 +22,17 @@ export const supabase = createClient(supabaseUrl, supabaseSecretKey, {
     },
 });
 
+export const assertPrivateStorageBucket = async (): Promise<void> => {
+    const { data, error } = await supabase.storage.getBucket(
+        supabaseStorageBucket,
+    );
+
+    if (error) {
+        throw new Error(`Unable to verify Supabase Storage bucket: ${error.message}`);
+    }
+    if (data.public) {
+        throw new Error("SUPABASE_STORAGE_BUCKET must be private");
+    }
+};
+
 export { supabaseStorageBucket };

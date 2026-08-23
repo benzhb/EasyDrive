@@ -20,6 +20,7 @@
         <span class="account-name"><%= currentUser.username %></span>
       </span>
       <form class="logout-form" action="/log-out" method="post">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
         <button class="logout-button" type="submit">Log out</button>
       </form>
     <% } else { %>

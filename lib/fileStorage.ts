@@ -24,12 +24,14 @@ export interface FileDownloadTarget {
   url: string;
 }
 
+export const createStorageKey = (ownerId: number): string =>
+  `users/${ownerId}/${randomUUID()}`;
+
 export const persistUploadedFile = async (
   temporaryPath: string,
-  ownerId: number,
+  storageKey: string,
   mimeType: string,
 ): Promise<PersistedUpload> => {
-  const storageKey = `users/${ownerId}/${randomUUID()}`;
   const fileStream = createReadStream(temporaryPath);
   const { error } = await supabase.storage
     .from(supabaseStorageBucket)

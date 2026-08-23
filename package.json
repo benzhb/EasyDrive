@@ -15,7 +15,8 @@
   "type": "module",
   "main": "App.ts",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
     "dev": "tsx App.ts"
   },
   "dependencies": {
@@ -45,5 +46,8 @@
     "prisma": "^7.9.1",
     "tsx": "^4.23.12",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "deepmerge-ts": "^8.0.0"
   }
 }
